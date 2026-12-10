@@ -27,8 +27,8 @@ def _bullets(items):
 
 
 def _notes(text):
-    with st.expander("Speaker notes (not for the audience)"):
-        st.write(text)
+    """Speaker notes are switched off: the slides show only what the audience should see."""
+    return None
 
 
 def _go_live():
