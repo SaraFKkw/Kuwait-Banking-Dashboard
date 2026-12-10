@@ -20,7 +20,10 @@ import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
 
-from config import BANKS, BRENT_TICKER, NEWS_QUERIES, WB_INDICATORS
+from config import (
+    BANKS, BRENT_TICKER, NEWS_BANK_WORDS, NEWS_FINANCE_WORDS, NEWS_PLACE_WORDS,
+    NEWS_QUERIES, WB_INDICATORS, WB_LAST_RELIABLE_YEAR,
+)
 
 st.set_page_config(page_title="Kuwaiti Banking Sector Dashboard", layout="wide")
 
@@ -78,11 +81,23 @@ def load_worldbank():
             data = reply.json()
             rows = data[1] if len(data) > 1 and data[1] else []
             values = {int(r["date"]): r["value"] for r in rows if r["value"] is not None}
-            results[label] = pd.Series(values, dtype="float64").sort_index()
+            series = pd.Series(values, dtype="float64").sort_index()
+            last_year = WB_LAST_RELIABLE_YEAR.get(label)
+            if last_year:  # cut off years where the World Bank series breaks (see config.py)
+                series = series[series.index <= last_year]
+            results[label] = series
         except Exception as err:
             results[label] = pd.Series(dtype="float64")
             problems.append(f"{label}: {err}")
     return results, problems
+
+
+def is_relevant(text):
+    """Keep headlines about Kuwaiti/Gulf finance; drop unrelated stories the search let through."""
+    t = (text or "").lower()
+    if any(w in t for w in NEWS_BANK_WORDS):
+        return True
+    return any(w in t for w in NEWS_PLACE_WORDS) and any(w in t for w in NEWS_FINANCE_WORDS)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Fetching news from NewsData.io...")
@@ -107,6 +122,8 @@ def fetch_news(api_key):
                 break
             for article in data.get("results", []):
                 if not article.get("title"):
+                    continue
+                if not is_relevant(article["title"] + " " + (article.get("description") or "")):
                     continue
                 rows.append(
                     {
@@ -176,6 +193,7 @@ def build_news_table(rows, method):
     """Merge today's articles with the saved history, score the new ones, save the file."""
     if NEWS_FILE.exists():
         old = pd.read_csv(NEWS_FILE)
+        old = old[old["title"].apply(is_relevant)]  # drop earlier off-topic headlines
     else:
         old = pd.DataFrame(columns=NEWS_COLUMNS)
     new = pd.DataFrame(rows, columns=NEWS_COLUMNS) if rows else pd.DataFrame(columns=NEWS_COLUMNS)
@@ -314,6 +332,12 @@ note(
     "The interest rate spread is the gap between lending and deposit rates, which is roughly the banks' margin. "
     "Non-performing loans show how much lending is going bad, the clearest sign of credit risk. "
     "World Bank data is yearly and arrives with a delay, so read it as the background trend. "
+    + (
+        "The bank-credit series is shown only up to 2019: the published values fall from about 92% of GDP to under 6% in 2020, "
+        "which looks like a change in how the data is measured, not a real collapse in lending. "
+        if WB_LAST_RELIABLE_YEAR
+        else ""
+    )
     + ("Latest values: " + " | ".join(latest_lines) + "." if latest_lines else "")
 )
 

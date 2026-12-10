@@ -27,11 +27,28 @@ BRENT_TICKER = "BZ=F"
 WB_INDICATORS = {
     "GDP growth (% per year)": "NY.GDP.MKTP.KD.ZG",
     "Inflation, consumer prices (% per year)": "FP.CPI.TOTL.ZG",
-    "Domestic credit to private sector (% of GDP)": "FS.AST.PRVT.GD.ZS",
+    "Domestic credit to private sector by banks (% of GDP)": "FD.AST.PRVT.GD.ZS",
     "Lending interest rate (%)": "FR.INR.LEND",
     "Interest rate spread: lending minus deposit (%)": "FR.INR.LNDP",
     "Non-performing loans (% of total loans)": "FB.AST.NPER.ZS",
 }
+
+# Some World Bank series for Kuwait change abruptly (the bank-credit series falls from about
+# 92% of GDP in 2019 to about 6% in 2020). That looks like a change in how the data is
+# measured, not a real fall in lending, so we only show the series up to the last reliable year.
+WB_LAST_RELIABLE_YEAR = {
+    "Domestic credit to private sector by banks (% of GDP)": 2019,
+}
+
+# Relevance filter for headlines: NewsData.io search is loose, so we keep an article only if
+# its title/summary mentions the region AND a finance topic (or names one of our banks).
+NEWS_PLACE_WORDS = ["kuwait", "gulf", "gcc", "boursa", "opec", "nbk", "kfh", "boubyan", "burgan", "warba", "gulf bank"]
+NEWS_FINANCE_WORDS = [
+    "bank", "loan", "credit", "interest rate", "economy", "economic", "oil", "brent", "stock",
+    "share", "market", "sukuk", "financ", "inflation", "gdp", "dinar", "profit", "earnings",
+    "investment", "lending", "deficit", "budget",
+]
+NEWS_BANK_WORDS = ["nbk", "kfh", "boubyan", "burgan bank", "warba bank", "gulf bank", "kuwait finance house", "national bank of kuwait", "central bank of kuwait"]
 
 # NewsData.io search queries (the free plan returns recent English news only)
 NEWS_QUERIES = [
