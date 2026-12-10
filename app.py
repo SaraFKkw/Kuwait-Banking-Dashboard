@@ -81,6 +81,11 @@ st.markdown(
     [data-testid="stMetricValue"], [data-testid="stMetricLabel"] {color: #0B5D8A !important;}
     .note-box {background: #E4F0F8; color: #1B2A38; border: 1px solid #BFD9EA; border-left: 5px solid #0B5D8A; border-radius: 10px; padding: 14px 18px; margin: 0.8rem 0 1rem 0; line-height: 1.55;}
     [data-testid="stAlert"] > div, [data-testid="stAlertContainer"], [data-testid="stAlert"] div[role="alert"] {background: #E4F0F8 !important;}
+    [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"], [data-testid="stSidebar"] input {background: #FFFFFF !important; color: #1B2A38 !important;}
+    [data-baseweb="select"] *, [data-baseweb="input"] * {color: #1B2A38 !important;}
+    [data-baseweb="tag"] {background: #0B5D8A !important;}
+    [data-baseweb="tag"] * {color: #FFFFFF !important;}
+    .stButton > button {background: #FFFFFF; color: #0B5D8A !important; border: 1px solid #0B5D8A;}
     .news-wrap {overflow-x: auto; border: 1px solid #D6E4EE; border-radius: 10px;}
     .news-table {border-collapse: collapse; width: 100%; font-size: 0.9rem;}
     .news-table th {background: #0B5D8A; color: #fff !important; text-align: left; padding: 8px 10px;}
@@ -161,14 +166,19 @@ def load_worldbank():
     return results, problems
 
 
-def is_relevant(text):
-    """Keep headlines about Kuwaiti/Gulf finance; drop unrelated stories the search let through."""
-    t = (text or "").lower()
-    if any(w in t for w in NEWS_EXCLUDE_WORDS):
+def is_relevant(title, description=""):
+    """Keep headlines about Kuwaiti/Gulf finance; drop unrelated stories the search let through.
+
+    The place or bank name must be in the headline itself (so stories that only mention Kuwait in
+    passing are dropped); the finance word may be in the headline or the summary.
+    """
+    t = (title or "").lower()
+    full = t + " " + (description or "").lower()
+    if any(w in full for w in NEWS_EXCLUDE_WORDS):
         return False
     if any(w in t for w in NEWS_BANK_WORDS):
         return True
-    return any(w in t for w in NEWS_PLACE_WORDS) and any(w in t for w in NEWS_FINANCE_WORDS)
+    return any(w in t for w in NEWS_PLACE_WORDS) and any(w in full for w in NEWS_FINANCE_WORDS)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Fetching news from NewsData.io...")
@@ -194,7 +204,7 @@ def fetch_news(api_key):
             for article in data.get("results", []):
                 if not article.get("title"):
                     continue
-                if not is_relevant(article["title"] + " " + (article.get("description") or "")):
+                if not is_relevant(article["title"], article.get("description") or ""):
                     continue
                 rows.append(
                     {

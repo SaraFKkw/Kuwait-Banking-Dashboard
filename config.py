@@ -42,13 +42,13 @@ WB_LAST_RELIABLE_YEAR = {
 
 # Relevance filter for headlines: NewsData.io search is loose, so we keep an article only if
 # its title/summary mentions the region AND a finance topic (or names one of our banks).
-NEWS_PLACE_WORDS = ["kuwait", "gulf", "gcc", "boursa", "opec", "nbk", "kfh", "boubyan", "burgan", "warba", "gulf bank"]
+NEWS_PLACE_WORDS = ["kuwait", "cbk", "central bank of", "gulf", "gcc", "boursa", "opec", "nbk", "kfh", "boubyan", "burgan", "warba", "gulf bank"]
 NEWS_FINANCE_WORDS = [
     "bank", "loan", "credit", "interest rate", "economy", "economic", "oil", "brent", "stock",
     "share", "market", "sukuk", "financ", "inflation", "gdp", "dinar", "profit", "earnings",
-    "investment", "lending", "deficit", "budget",
+    "investment", "lending", "deficit", "budget", "discount rate", "rate hike", "rate cut", "basis points",
 ]
-NEWS_BANK_WORDS = ["nbk", "kfh", "boubyan", "burgan bank", "warba bank", "gulf bank", "kuwait finance house", "national bank of kuwait", "central bank of kuwait"]
+NEWS_BANK_WORDS = ["boubyan", "burgan bank", "warba bank", "gulf bank", "kuwait finance house", "national bank of kuwait", "central bank of kuwait"]
 
 # Retail promotions say little about a bank's finances, so we drop them
 NEWS_EXCLUDE_WORDS = [
