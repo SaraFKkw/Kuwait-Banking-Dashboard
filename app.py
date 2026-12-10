@@ -1,0 +1,410 @@
+"""
+app.py - Kuwaiti Banking Sector Dashboard (551 Managerial Economics)
+
+Run it with:   streamlit run app.py
+
+The file has 4 parts:
+  PART A  Load data       (Yahoo Finance, World Bank, NewsData.io)
+  PART B  Score news      (FinBERT, or VADER as a backup)
+  PART C  Helper functions (small calculations and the "What this means" boxes)
+  PART D  The page        (sidebar + the 5 dashboard sections)
+"""
+import importlib.util
+import os
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import requests
+import streamlit as st
+import yfinance as yf
+from plotly.subplots import make_subplots
+
+from config import BANKS, BRENT_TICKER, NEWS_QUERIES, WB_INDICATORS
+
+st.set_page_config(page_title="Kuwaiti Banking Sector Dashboard", layout="wide")
+
+NEWS_URL = "https://newsdata.io/api/1/latest"
+NEWS_FILE = Path(__file__).parent / "news_history.csv"  # grows every time you run the app
+NEWS_COLUMNS = ["article_id", "title", "link", "source", "published", "label", "score", "method"]
+
+
+# =====================================================================
+# PART A - LOAD DATA (results are cached so we do not waste free API calls)
+# =====================================================================
+@st.cache_data(ttl=3600, show_spinner="Downloading share prices from Yahoo Finance...")
+def load_prices(period):
+    """Daily closing prices for every Kuwaiti bank that works, plus Brent oil."""
+    prices, failed = {}, []
+    for bank, tickers in BANKS.items():
+        series = None
+        for ticker in tickers:  # try each possible ticker until one works
+            try:
+                history = yf.Ticker(ticker).history(period=period)
+                if history is not None and not history.empty:
+                    candidate = history["Close"].dropna()
+                    if not candidate.empty:
+                        candidate.index = pd.DatetimeIndex(candidate.index).tz_localize(None).normalize()
+                        series = candidate
+                        break
+            except Exception:
+                continue
+        if series is None:
+            failed.append(bank)
+        else:
+            prices[bank] = series
+    oil = None
+    try:
+        history = yf.Ticker(BRENT_TICKER).history(period=period)
+        if history is not None and not history.empty:
+            oil = history["Close"].dropna()
+            oil.index = pd.DatetimeIndex(oil.index).tz_localize(None).normalize()
+    except Exception:
+        oil = None
+    return pd.DataFrame(prices), oil, failed
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner="Downloading macro data from the World Bank...")
+def load_worldbank():
+    """One yearly series per indicator for Kuwait."""
+    results, problems = {}, []
+    for label, code in WB_INDICATORS.items():
+        url = f"https://api.worldbank.org/v2/country/KWT/indicator/{code}"
+        try:
+            reply = requests.get(
+                url, params={"format": "json", "per_page": 100, "date": "2005:2030"}, timeout=20
+            )
+            reply.raise_for_status()
+            data = reply.json()
+            rows = data[1] if len(data) > 1 and data[1] else []
+            values = {int(r["date"]): r["value"] for r in rows if r["value"] is not None}
+            results[label] = pd.Series(values, dtype="float64").sort_index()
+        except Exception as err:
+            results[label] = pd.Series(dtype="float64")
+            problems.append(f"{label}: {err}")
+    return results, problems
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner="Fetching news from NewsData.io...")
+def fetch_news(api_key):
+    """Latest English news about Kuwaiti banks and the economy."""
+    rows, problems = [], []
+    for query in NEWS_QUERIES:
+        page = None
+        for _ in range(2):  # at most 2 pages per query keeps us inside the free daily limit
+            params = {"apikey": api_key, "q": query, "language": "en"}
+            if page:
+                params["page"] = page
+            try:
+                data = requests.get(NEWS_URL, params=params, timeout=20).json()
+            except Exception as err:
+                problems.append(f"Could not reach NewsData.io ({err}).")
+                break
+            if data.get("status") != "success":
+                results = data.get("results")
+                message = results.get("message") if isinstance(results, dict) else None
+                problems.append(f"NewsData.io said: {message or 'unknown error'}")
+                break
+            for article in data.get("results", []):
+                if not article.get("title"):
+                    continue
+                rows.append(
+                    {
+                        "article_id": article.get("article_id") or article.get("link"),
+                        "title": article["title"].strip(),
+                        "link": article.get("link"),
+                        "source": article.get("source_name") or article.get("source_id"),
+                        "published": article.get("pubDate"),
+                    }
+                )
+            page = data.get("nextPage")
+            if not page:
+                break
+    return rows, problems
+
+
+def get_api_key():
+    """Look for the NewsData key in Streamlit secrets, then in an environment variable."""
+    try:
+        key = st.secrets["NEWSDATA_API_KEY"]
+        if key:
+            return key
+    except Exception:
+        pass
+    return os.environ.get("NEWSDATA_API_KEY", "")
+
+
+# =====================================================================
+# PART B - SENTIMENT (positive / negative / neutral)
+# =====================================================================
+@st.cache_resource(show_spinner="Loading the FinBERT model (the first time can take a few minutes)...")
+def load_finbert():
+    from transformers import pipeline
+
+    return pipeline("text-classification", model="ProsusAI/finbert")
+
+
+def score_texts(texts, method):
+    """Returns (labels, scores, method_used). Score runs from -1 (very negative) to +1 (very positive)."""
+    if method == "FinBERT":
+        try:
+            classifier = load_finbert()
+            results = classifier(texts, truncation=True, max_length=128, batch_size=16)
+            labels = [r["label"].lower() for r in results]
+            scores = [
+                r["score"] if r["label"].lower() == "positive"
+                else -r["score"] if r["label"].lower() == "negative"
+                else 0.0
+                for r in results
+            ]
+            return labels, scores, "FinBERT"
+        except Exception as err:
+            st.session_state["finbert_failed"] = True
+            st.warning(f"FinBERT could not run ({err}). Using the simpler VADER method instead.")
+    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+
+    analyzer = SentimentIntensityAnalyzer()
+    labels, scores = [], []
+    for text in texts:
+        compound = analyzer.polarity_scores(text)["compound"]
+        scores.append(compound)
+        labels.append("positive" if compound >= 0.05 else "negative" if compound <= -0.05 else "neutral")
+    return labels, scores, "VADER"
+
+
+def build_news_table(rows, method):
+    """Merge today's articles with the saved history, score the new ones, save the file."""
+    if NEWS_FILE.exists():
+        old = pd.read_csv(NEWS_FILE)
+    else:
+        old = pd.DataFrame(columns=NEWS_COLUMNS)
+    new = pd.DataFrame(rows, columns=NEWS_COLUMNS) if rows else pd.DataFrame(columns=NEWS_COLUMNS)
+    df = pd.concat([old, new], ignore_index=True)
+    if df.empty:
+        return df
+    df = df.drop_duplicates(subset="article_id", keep="first").drop_duplicates(subset="title", keep="first")
+    df["published"] = pd.to_datetime(df["published"], errors="coerce")
+    need = df["label"].isna() | (df["method"] != method)
+    if need.any():
+        labels, scores, used = score_texts(df.loc[need, "title"].tolist(), method)
+        df.loc[need, "label"] = labels
+        df.loc[need, "score"] = scores
+        df.loc[need, "method"] = used
+    df["score"] = pd.to_numeric(df["score"], errors="coerce")
+    df.to_csv(NEWS_FILE, index=False)
+    return df.sort_values("published", ascending=False).reset_index(drop=True)
+
+
+# =====================================================================
+# PART C - HELPERS
+# =====================================================================
+def note(text):
+    st.info("**What this means:** " + text)
+
+
+def pct_change(series):
+    series = series.dropna()
+    if len(series) < 2:
+        return None
+    return (series.iloc[-1] / series.iloc[0] - 1) * 100
+
+
+def oil_correlation(bank_series, oil):
+    """Correlation of WEEKLY returns (weekly smooths out Kuwait's Sun-Thu vs Mon-Fri trading days)."""
+    joined = pd.concat([bank_series, oil], axis=1, join="inner").dropna()
+    weekly = joined.resample("W").last().pct_change().dropna()
+    if len(weekly) < 15:
+        return None
+    return weekly.iloc[:, 0].corr(weekly.iloc[:, 1])
+
+
+# =====================================================================
+# PART D - THE PAGE
+# =====================================================================
+st.title("Kuwaiti Banking Sector Dashboard")
+st.caption("551 Managerial Economics | Sources: Yahoo Finance, World Bank, NewsData.io | For educational use")
+
+# ---- Sidebar controls ----
+st.sidebar.header("Controls")
+period_label = st.sidebar.selectbox("Share price period", ["6 months", "1 year", "3 years", "5 years"], index=1)
+period = {"6 months": "6mo", "1 year": "1y", "3 years": "3y", "5 years": "5y"}[period_label]
+
+finbert_installed = importlib.util.find_spec("transformers") is not None and importlib.util.find_spec("torch") is not None
+if finbert_installed:
+    method_choice = st.sidebar.radio("Sentiment method", ["FinBERT", "VADER"], help="FinBERT is trained on financial text. VADER is a simpler backup.")
+else:
+    method_choice = "VADER"
+    st.sidebar.caption("Sentiment method: VADER. FinBERT needs a large AI library that is not installed on this server.")
+effective_method = "VADER" if method_choice == "VADER" or st.session_state.get("finbert_failed") else "FinBERT"
+
+api_key = get_api_key()
+if not api_key:
+    api_key = st.sidebar.text_input("NewsData.io API key", type="password", help="Used only while this page is open. It is not saved.")
+
+if st.sidebar.button("Refresh all data"):
+    st.cache_data.clear()
+    st.rerun()
+
+# ---- Load everything ----
+prices, oil, failed_banks = load_prices(period)
+macro, macro_problems = load_worldbank()
+
+if prices.empty:
+    st.error("No share price data could be loaded from Yahoo Finance. Check your internet connection and press 'Refresh all data'.")
+    st.stop()
+
+selected = st.sidebar.multiselect("Banks to show", list(prices.columns), default=list(prices.columns)[:3])
+if failed_banks:
+    st.sidebar.caption("No Yahoo Finance data for: " + ", ".join(failed_banks))
+if not selected:
+    st.warning("Pick at least one bank in the sidebar.")
+    st.stop()
+
+# ---------------------------------------------------------------------
+# SECTION 1 - Share prices with Brent oil
+# ---------------------------------------------------------------------
+st.header("1. Bank share prices and the oil price")
+fig = go.Figure()
+for bank in selected:
+    series = prices[bank].dropna()
+    fig.add_trace(go.Scatter(x=series.index, y=series / series.iloc[0] * 100, name=bank, mode="lines"))
+if oil is not None and not oil.empty:
+    fig.add_trace(
+        go.Scatter(x=oil.index, y=oil / oil.iloc[0] * 100, name="Brent oil", mode="lines", line=dict(color="black", dash="dash"))
+    )
+fig.update_layout(yaxis_title="Index (start of period = 100)", hovermode="x unified", legend=dict(orientation="h", y=-0.2), height=450)
+st.plotly_chart(fig)
+
+first_bank = selected[0]
+bank_move = pct_change(prices[first_bank])
+text = f"Over the selected period, {first_bank} moved {bank_move:+.1f}%." if bank_move is not None else ""
+if oil is not None and not oil.empty:
+    oil_move = pct_change(oil)
+    corr = oil_correlation(prices[first_bank].dropna(), oil)
+    text += f" Brent oil moved {oil_move:+.1f}%."
+    if corr is None:
+        text += " There is not enough overlapping data to measure how closely the two move together."
+    elif abs(corr) < 0.2:
+        text += f" The weekly correlation with oil is {corr:.2f}, which is weak: in this period the bank's shares were driven more by domestic factors (interest rates, earnings, loan quality) than by oil swings."
+    elif corr > 0:
+        text += f" The weekly correlation with oil is {corr:.2f}: the bank tended to rise when oil rose, consistent with oil revenue supporting government spending, deposits and lending."
+    else:
+        text += f" The weekly correlation with oil is {corr:.2f}: the bank tended to move against oil in this period."
+note(text + " Prices are rebased to 100 so banks with different share prices can be compared fairly.")
+
+# ---------------------------------------------------------------------
+# SECTION 2 - Macro indicators
+# ---------------------------------------------------------------------
+st.header("2. Kuwait macro and banking indicators (World Bank)")
+columns = st.columns(2)
+latest_lines = []
+for i, (label, series) in enumerate(macro.items()):
+    with columns[i % 2]:
+        if series.empty:
+            st.warning(f"No World Bank data available for: {label}")
+            continue
+        chart = go.Figure(go.Scatter(x=series.index, y=series.values, mode="lines+markers"))
+        chart.update_layout(title=label, height=260, margin=dict(t=50, b=20))
+        st.plotly_chart(chart)
+        latest_lines.append(f"{label}: {series.iloc[-1]:.2f} ({series.index[-1]})")
+if macro_problems:
+    st.caption("Some indicators failed to download: " + "; ".join(macro_problems))
+note(
+    "Credit to the private sector shows how much the banks lend relative to the economy. "
+    "The interest rate spread is the gap between lending and deposit rates, which is roughly the banks' margin. "
+    "Non-performing loans show how much lending is going bad, the clearest sign of credit risk. "
+    "World Bank data is yearly and arrives with a delay, so read it as the background trend. "
+    + ("Latest values: " + " | ".join(latest_lines) + "." if latest_lines else "")
+)
+
+# ---------------------------------------------------------------------
+# SECTION 3 - News sentiment
+# ---------------------------------------------------------------------
+st.header("3. News sentiment and share prices")
+news = pd.DataFrame()
+if not api_key:
+    st.warning("Add your NewsData.io API key in the sidebar to switch on the news and sentiment sections.")
+else:
+    rows, news_problems = fetch_news(api_key)
+    for problem in news_problems:
+        st.warning(problem)
+    news = build_news_table(rows, effective_method)
+
+if news.empty:
+    st.info("No news articles available yet.")
+else:
+    news = news.dropna(subset=["published"]).copy()
+    news["date"] = news["published"].dt.normalize()
+    daily = news.groupby("date").agg(avg_sentiment=("score", "mean"), articles=("title", "count"))
+
+    chart = make_subplots(specs=[[{"secondary_y": True}]])
+    chart.add_trace(go.Bar(x=daily.index, y=daily["avg_sentiment"], name="Average sentiment", opacity=0.6), secondary_y=False)
+    window_start = daily.index.min() - pd.Timedelta(days=5)
+    price_window = prices[first_bank].dropna()
+    price_window = price_window[price_window.index >= window_start]
+    if not price_window.empty:
+        chart.add_trace(go.Scatter(x=price_window.index, y=price_window.values, name=f"{first_bank} price", mode="lines", line=dict(color="black")), secondary_y=True)
+    chart.update_yaxes(title_text="Sentiment (-1 to +1)", range=[-1, 1], secondary_y=False)
+    chart.update_yaxes(title_text="Share price (KWF)", secondary_y=True)
+    chart.update_layout(height=420, hovermode="x unified", legend=dict(orientation="h", y=-0.2))
+    st.plotly_chart(chart)
+
+    volume = go.Figure(go.Bar(x=daily.index, y=daily["articles"], name="Articles"))
+    volume.update_layout(title="News volume (articles per day)", height=250, margin=dict(t=50, b=20))
+    st.plotly_chart(volume)
+
+    mean_score = news["score"].mean()
+    mood = "mostly positive" if mean_score > 0.1 else "mostly negative" if mean_score < -0.1 else "mixed or neutral"
+    counts = news["label"].value_counts()
+    note(
+        f"Across {len(news)} headlines the average sentiment is {mean_score:+.2f}, so coverage is {mood} "
+        f"({counts.get('positive', 0)} positive, {counts.get('neutral', 0)} neutral, {counts.get('negative', 0)} negative; method: {effective_method}). "
+        "A sudden drop in sentiment or a jump in article volume can flag emerging risk before it shows up in prices. "
+        "The free NewsData.io plan only returns recent news, so the history builds up each time the app is run (saved in news_history.csv)."
+    )
+
+# ---------------------------------------------------------------------
+# SECTION 4 - Headlines table
+# ---------------------------------------------------------------------
+st.header("4. Recent headlines and their sentiment scores")
+if news.empty:
+    st.info("No headlines to show yet.")
+else:
+    table = news[["published", "title", "source", "label", "score", "link"]].head(50)
+    st.dataframe(
+        table,
+        hide_index=True,
+        column_config={
+            "published": st.column_config.DatetimeColumn("Published", format="YYYY-MM-DD HH:mm"),
+            "title": "Headline",
+            "source": "Source",
+            "label": "Sentiment",
+            "score": st.column_config.NumberColumn("Score", format="%.2f"),
+            "link": st.column_config.LinkColumn("Article", display_text="Open"),
+        },
+    )
+    note("Reading individual headlines checks whether the scores make sense and shows which events drove changes in mood.")
+
+# ---------------------------------------------------------------------
+# SECTION 5 - Volatility
+# ---------------------------------------------------------------------
+st.header("5. Share price volatility (30-day)")
+returns = prices[selected].pct_change()
+volatility = returns.rolling(30).std() * (252 ** 0.5) * 100  # annualised, in %
+volatility = volatility.dropna(how="all")
+if volatility.empty:
+    st.info("Not enough price history to calculate 30-day volatility. Choose a longer period.")
+else:
+    metric_columns = st.columns(len(selected))
+    for column, bank in zip(metric_columns, selected):
+        latest = volatility[bank].dropna()
+        column.metric(bank, f"{latest.iloc[-1]:.1f}%" if not latest.empty else "n/a")
+    vol_chart = go.Figure()
+    for bank in selected:
+        vol_chart.add_trace(go.Scatter(x=volatility.index, y=volatility[bank], name=bank, mode="lines"))
+    vol_chart.update_layout(yaxis_title="Annualised volatility (%)", hovermode="x unified", legend=dict(orientation="h", y=-0.2), height=380)
+    st.plotly_chart(vol_chart)
+    note(
+        "Volatility is the market's stress meter: it is the size of recent daily price swings, scaled to a yearly figure. "
+        "Rising volatility means more uncertainty about the bank. Compare banks to see which the market treats as riskier."
+    )
