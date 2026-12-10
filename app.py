@@ -79,6 +79,8 @@ st.markdown(
     [data-testid="stAlert"] {background: #E4F0F8 !important; border: 1px solid #BFD9EA; color: #1B2A38 !important;}
     [data-testid="stAlert"] * {color: #1B2A38 !important;}
     [data-testid="stMetricValue"], [data-testid="stMetricLabel"] {color: #0B5D8A !important;}
+    .note-box {background: #E4F0F8; color: #1B2A38; border: 1px solid #BFD9EA; border-left: 5px solid #0B5D8A; border-radius: 10px; padding: 14px 18px; margin: 0.8rem 0 1rem 0; line-height: 1.55;}
+    [data-testid="stAlert"] > div, [data-testid="stAlertContainer"], [data-testid="stAlert"] div[role="alert"] {background: #E4F0F8 !important;}
     .news-wrap {overflow-x: auto; border: 1px solid #D6E4EE; border-radius: 10px;}
     .news-table {border-collapse: collapse; width: 100%; font-size: 0.9rem;}
     .news-table th {background: #0B5D8A; color: #fff !important; text-align: left; padding: 8px 10px;}
@@ -289,7 +291,11 @@ def build_news_table(rows, method):
 # PART C - HELPERS
 # =====================================================================
 def note(text):
-    st.info("**What this means:** " + text)
+    """Explanation box under each section (plain HTML so the colours are fully controlled)."""
+    st.markdown(
+        "<div class='note-box'><b>What this means:</b> " + html.escape(text) + "</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def pct_change(series):
