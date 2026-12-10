@@ -13,6 +13,7 @@ import html
 import importlib.util
 import urllib.parse
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -166,19 +167,23 @@ def load_worldbank():
     return results, problems
 
 
+def _has_word(text, words):
+    """True if any word appears at the start of a word in the text (so 'oil' does not match 'boiled')."""
+    return any(re.search(r"\b" + re.escape(w), text) for w in words)
+
+
 def is_relevant(title, description=""):
     """Keep headlines about Kuwaiti/Gulf finance; drop unrelated stories the search let through.
 
-    The place or bank name must be in the headline itself (so stories that only mention Kuwait in
-    passing are dropped); the finance word may be in the headline or the summary.
+    Both the place/bank name and a finance word must be in the headline itself, so stories that only
+    mention Kuwait or banking in passing in the article text are dropped.
     """
     t = (title or "").lower()
-    full = t + " " + (description or "").lower()
-    if any(w in full for w in NEWS_EXCLUDE_WORDS):
+    if _has_word(t, NEWS_EXCLUDE_WORDS):
         return False
-    if any(w in t for w in NEWS_BANK_WORDS):
+    if _has_word(t, NEWS_BANK_WORDS):
         return True
-    return any(w in t for w in NEWS_PLACE_WORDS) and any(w in full for w in NEWS_FINANCE_WORDS)
+    return _has_word(t, NEWS_PLACE_WORDS) and _has_word(t, NEWS_FINANCE_WORDS)
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner="Fetching news from NewsData.io...")
@@ -466,10 +471,13 @@ else:
     chart.update_yaxes(title_text="Sentiment (-1 to +1)", range=[-1, 1], secondary_y=False)
     chart.update_yaxes(title_text="Share price (KWF)", secondary_y=True)
     chart.update_layout(height=420, hovermode="x unified", legend=dict(orientation="h", y=-0.2))
+    chart.update_xaxes(tickformat="%d %b", dtick=86400000)
     st.plotly_chart(chart, theme=None)
 
     volume = go.Figure(go.Bar(x=daily.index, y=daily["articles"], name="Articles"))
     volume.update_layout(title="News volume (articles per day)", height=250, margin=dict(t=50, b=20))
+    volume.update_xaxes(tickformat="%d %b", dtick=86400000)
+    volume.update_yaxes(dtick=1, rangemode="tozero")
     st.plotly_chart(volume, theme=None)
 
     mean_score = news["score"].mean()
