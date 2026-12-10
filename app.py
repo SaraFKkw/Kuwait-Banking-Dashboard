@@ -24,6 +24,7 @@ import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
 
+from slides import LIVE_VIEW, SLIDE_VIEW, render_slides
 from config import (
     BANKS, BRENT_TICKER, NEWS_BANK_WORDS, NEWS_EXCLUDE_WORDS, NEWS_FINANCE_WORDS, NEWS_PLACE_WORDS,
     NEWS_QUERIES, WB_INDICATORS, WB_LAST_RELIABLE_YEAR,
@@ -89,6 +90,19 @@ st.markdown(
     [data-baseweb="tag"] {background: #0B5D8A !important;}
     [data-baseweb="tag"] * {color: #FFFFFF !important;}
     .stButton > button {background: #FFFFFF; color: #0B5D8A !important; border: 1px solid #0B5D8A;}
+    .slide-card {background: #FFFFFF; border: 1px solid #D6E4EE; border-left: 8px solid #0B5D8A; border-radius: 14px; padding: 22px 30px; margin: 0.6rem 0 1rem 0;}
+    .slide-title {color: #0B5D8A !important; border: none !important; margin: 0 0 0.6rem 0 !important; padding: 0 !important; font-size: 1.9rem;}
+    .slide-list {font-size: 1.25rem; line-height: 1.7; margin: 0.4rem 0 0.8rem 1.2rem;}
+    .slide-table {border-collapse: collapse; width: 100%; font-size: 1.05rem; margin-top: 0.8rem;}
+    .slide-table th {background: #0B5D8A; color: #fff !important; text-align: left; padding: 8px 12px;}
+    .slide-table td {border-top: 1px solid #E3ECF3; padding: 8px 12px; vertical-align: top;}
+    .code {background: #EEF4F9; border-radius: 8px; padding: 10px 14px; font-family: monospace; font-size: 0.95rem;}
+    .thanks {font-size: 1.8rem; color: #0B5D8A; font-weight: 700; margin-top: 1.2rem;}
+    .slide-title-page {text-align: center; padding: 60px 20px; background: linear-gradient(120deg, #0B5D8A 0%, #1F86B5 100%); border-radius: 16px;}
+    .slide-title-page, .slide-title-page div {color: #FFFFFF !important;}
+    .slide-title-page .big {font-size: 2.6rem; font-weight: 700;}
+    .slide-title-page .sub {font-size: 1.4rem; margin-top: 14px; opacity: 0.95;}
+    .slide-title-page .who {font-size: 1.15rem; margin-top: 34px; opacity: 0.9;}
     .news-wrap {overflow-x: auto; border: 1px solid #D6E4EE; border-radius: 10px;}
     .news-table {border-collapse: collapse; width: 100%; font-size: 0.9rem;}
     .news-table th {background: #0B5D8A; color: #fff !important; text-align: left; padding: 8px 10px;}
@@ -345,6 +359,7 @@ st.markdown(
 )
 
 # ---- Sidebar controls ----
+view = st.sidebar.radio("View", [LIVE_VIEW, SLIDE_VIEW], key="view")
 st.sidebar.header("Controls")
 period_label = st.sidebar.selectbox("Share price period", ["6 months", "1 year", "3 years", "5 years"], index=1)
 period = {"6 months": "6mo", "1 year": "1y", "3 years": "3y", "5 years": "5y"}[period_label]
@@ -378,6 +393,23 @@ if failed_banks:
     st.sidebar.caption("No Yahoo Finance data for: " + ", ".join(failed_banks))
 if not selected:
     st.warning("Pick at least one bank in the sidebar.")
+    st.stop()
+
+# ---------------------------------------------------------------------
+# PRESENTATION VIEW - slides inside the same website
+# ---------------------------------------------------------------------
+if view == SLIDE_VIEW:
+    slide_news = pd.DataFrame()
+    if api_key:
+        slide_rows, _ = fetch_news(api_key)
+        slide_news = build_news_table(slide_rows, effective_method)
+        slide_news = slide_news.dropna(subset=["published"]).copy() if not slide_news.empty else slide_news
+    render_slides(
+        {
+            "prices": prices, "oil": oil, "macro": macro, "selected": selected, "news": slide_news,
+            "method": effective_method, "pct_change": pct_change, "oil_correlation": oil_correlation,
+        }
+    )
     st.stop()
 
 # ---------------------------------------------------------------------
