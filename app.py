@@ -9,6 +9,7 @@ The file has 4 parts:
   PART C  Helper functions (small calculations and the "What this means" boxes)
   PART D  The page        (sidebar + the 5 dashboard sections)
 """
+import html
 import importlib.util
 import urllib.parse
 import os
@@ -70,8 +71,20 @@ st.markdown(
     """
     <style>
     .block-container {padding-top: 2rem; max-width: 1200px;}
-    h1 {color: #0B5D8A; font-weight: 700;}
-    h2 {color: #0B5D8A; border-bottom: 2px solid #D6E4EE; padding-bottom: 0.3rem; margin-top: 2.2rem;}
+    .stApp, .stApp p, .stApp li, .stApp label, .stApp span, .stApp div {color: #1B2A38;}
+    [data-testid="stMarkdownContainer"] h2, .stApp h2 {color: #0B5D8A !important; border-bottom: 2px solid #D6E4EE; padding-bottom: 0.3rem; margin-top: 2.2rem;}
+    .stApp h1 {color: #0B5D8A; font-weight: 700;}
+    .hero, .hero h1, .hero p {color: #FFFFFF !important;}
+    [data-testid="stSidebar"] {background: #EEF4F9 !important;}
+    [data-testid="stAlert"] {background: #E4F0F8 !important; border: 1px solid #BFD9EA; color: #1B2A38 !important;}
+    [data-testid="stAlert"] * {color: #1B2A38 !important;}
+    [data-testid="stMetricValue"], [data-testid="stMetricLabel"] {color: #0B5D8A !important;}
+    .news-wrap {overflow-x: auto; border: 1px solid #D6E4EE; border-radius: 10px;}
+    .news-table {border-collapse: collapse; width: 100%; font-size: 0.9rem;}
+    .news-table th {background: #0B5D8A; color: #fff !important; text-align: left; padding: 8px 10px;}
+    .news-table td {padding: 7px 10px; border-top: 1px solid #E3ECF3; background: #fff;}
+    .news-table tr:nth-child(even) td {background: #F5F9FC;}
+    .news-table a {color: #0B5D8A !important; font-weight: 600;}
     [data-testid="stMetric"] {background: #EEF4F9; border: 1px solid #D6E4EE; border-radius: 12px; padding: 14px 18px;}
     [data-testid="stSidebar"] {border-right: 1px solid #D6E4EE;}
     [data-testid="stAlert"] {border-radius: 10px;}
@@ -461,17 +474,21 @@ if news.empty:
     st.info("No headlines to show yet.")
 else:
     table = news[["published", "title", "source", "label", "score", "link"]].head(50)
-    st.dataframe(
-        table,
-        hide_index=True,
-        column_config={
-            "published": st.column_config.DatetimeColumn("Published", format="YYYY-MM-DD HH:mm"),
-            "title": "Headline",
-            "source": "Source",
-            "label": "Sentiment",
-            "score": st.column_config.NumberColumn("Score", format="%.2f"),
-            "link": st.column_config.LinkColumn("Article", display_text="Open"),
-        },
+    colours = {"positive": "#1E8449", "negative": "#C0392B", "neutral": "#5D6D7E"}
+    body = ""
+    for _, r in table.iterrows():
+        when = r["published"].strftime("%Y-%m-%d %H:%M") if pd.notna(r["published"]) else ""
+        label = str(r["label"])
+        score = "" if pd.isna(r["score"]) else f"{r['score']:.2f}"
+        link = f'<a href="{html.escape(str(r["link"]))}" target="_blank">Open</a>' if isinstance(r["link"], str) else ""
+        body += (
+            f"<tr><td>{when}</td><td>{html.escape(str(r['title']))}</td><td>{html.escape(str(r['source']))}</td>"
+            f"<td style='color:{colours.get(label, '#5D6D7E')};font-weight:600'>{label}</td><td style='text-align:right'>{score}</td><td>{link}</td></tr>"
+        )
+    st.markdown(
+        "<div class='news-wrap'><table class='news-table'><thead><tr><th>Published</th><th>Headline</th><th>Source</th>"
+        "<th>Sentiment</th><th>Score</th><th>Article</th></tr></thead><tbody>" + body + "</tbody></table></div>",
+        unsafe_allow_html=True,
     )
     note("Reading individual headlines checks whether the scores make sense and shows which events drove changes in mood.")
 

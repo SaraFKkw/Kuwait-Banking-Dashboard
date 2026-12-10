@@ -61,4 +61,6 @@ NEWS_EXCLUDE_WORDS = [
 NEWS_QUERIES = [
     "Kuwait AND (bank OR banks OR banking)",
     "Kuwait AND (economy OR oil OR \"interest rates\" OR \"central bank\")",
+    "NBK OR KFH OR Boubyan OR \"Burgan Bank\" OR \"Warba Bank\"",
+    "\"Gulf Bank\" OR \"Boursa Kuwait\" OR \"Central Bank of Kuwait\" OR \"Kuwait Finance House\"",
 ]
