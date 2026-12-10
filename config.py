@@ -50,6 +50,13 @@ NEWS_FINANCE_WORDS = [
 ]
 NEWS_BANK_WORDS = ["nbk", "kfh", "boubyan", "burgan bank", "warba bank", "gulf bank", "kuwait finance house", "national bank of kuwait", "central bank of kuwait"]
 
+# Retail promotions say little about a bank's finances, so we drop them
+NEWS_EXCLUDE_WORDS = [
+    "mastercard", "visa card", "cardholders", "% off", "discount at", "draw", "draws", "winners",
+    "raffle", "giveaway", "promotion", "campaign", "blood donation", "awards", "honors", "honours",
+    "employees", "awareness", "ramadan offer", "cashback",
+]
+
 # NewsData.io search queries (the free plan returns recent English news only)
 NEWS_QUERIES = [
     "Kuwait AND (bank OR banks OR banking)",

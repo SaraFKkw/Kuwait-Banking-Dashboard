@@ -10,22 +10,76 @@ The file has 4 parts:
   PART D  The page        (sidebar + the 5 dashboard sections)
 """
 import importlib.util
+import urllib.parse
 import os
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
+import plotly.io as pio
 import requests
 import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
 
 from config import (
-    BANKS, BRENT_TICKER, NEWS_BANK_WORDS, NEWS_FINANCE_WORDS, NEWS_PLACE_WORDS,
+    BANKS, BRENT_TICKER, NEWS_BANK_WORDS, NEWS_EXCLUDE_WORDS, NEWS_FINANCE_WORDS, NEWS_PLACE_WORDS,
     NEWS_QUERIES, WB_INDICATORS, WB_LAST_RELIABLE_YEAR,
 )
 
 st.set_page_config(page_title="Kuwaiti Banking Sector Dashboard", layout="wide")
+
+pio.templates.default = "plotly_white"
+pio.templates["plotly_white"].layout.colorway = ["#0B5D8A", "#E07A1F", "#2E9E6B", "#8E5BB5", "#C0392B", "#6B7C8C"]
+
+# Subtle background pattern (bank, coin, chart icons) drawn as an SVG, so no image files are needed
+_TILE = (
+    "<svg xmlns='http://www.w3.org/2000/svg' width='260' height='260' viewBox='0 0 260 260' fill='none' "
+    "stroke='#0B5D8A' stroke-opacity='0.10' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'>"
+    # bank building
+    "<g transform='translate(20 22)'><path d='M0 22 L30 4 L60 22 Z'/><path d='M6 28 V58 M22 28 V58 M38 28 V58 M54 28 V58'/>"
+    "<path d='M0 64 H60'/></g>"
+    # coin
+    "<g transform='translate(150 30)'><circle cx='26' cy='26' r='24'/><circle cx='26' cy='26' r='17'/>"
+    "<text x='26' y='32' font-size='16' text-anchor='middle' fill='#0B5D8A' fill-opacity='0.10' stroke='none' font-family='Arial'>KD</text></g>"
+    # bar chart with rising line
+    "<g transform='translate(30 140)'><path d='M0 60 H64'/><path d='M8 60 V40 M24 60 V28 M40 60 V34 M56 60 V12'/>"
+    "<path d='M4 30 L22 18 L38 24 L60 2'/></g>"
+    # stack of coins
+    "<g transform='translate(160 150)'><ellipse cx='26' cy='52' rx='24' ry='8'/><ellipse cx='26' cy='38' rx='24' ry='8'/>"
+    "<ellipse cx='26' cy='24' rx='24' ry='8'/><path d='M2 24 V52 M50 24 V52'/></g>"
+    "</svg>"
+)
+_BG = "data:image/svg+xml;utf8," + urllib.parse.quote(_TILE)
+
+st.markdown(
+    f"""
+    <style>
+    [data-testid="stAppViewContainer"] {{background: #F4F8FB url("{_BG}") repeat;}}
+    [data-testid="stHeader"] {{background: transparent;}}
+    .block-container {{background: rgba(255,255,255,0.93); border-radius: 16px; padding: 2rem 2.5rem !important; margin-top: 1rem; box-shadow: 0 2px 14px rgba(11,93,138,0.10);}}
+    .hero {{background: linear-gradient(120deg, #0B5D8A 0%, #1F86B5 100%); color: #fff; border-radius: 14px; padding: 22px 28px; margin-bottom: 1.2rem;}}
+    .hero h1 {{color: #fff; margin: 0; font-size: 2rem;}}
+    .hero p {{margin: 6px 0 0 0; opacity: 0.9; font-size: 0.95rem;}}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    """
+    <style>
+    .block-container {padding-top: 2rem; max-width: 1200px;}
+    h1 {color: #0B5D8A; font-weight: 700;}
+    h2 {color: #0B5D8A; border-bottom: 2px solid #D6E4EE; padding-bottom: 0.3rem; margin-top: 2.2rem;}
+    [data-testid="stMetric"] {background: #EEF4F9; border: 1px solid #D6E4EE; border-radius: 12px; padding: 14px 18px;}
+    [data-testid="stSidebar"] {border-right: 1px solid #D6E4EE;}
+    [data-testid="stAlert"] {border-radius: 10px;}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
 
 NEWS_URL = "https://newsdata.io/api/1/latest"
 NEWS_FILE = Path(__file__).parent / "news_history.csv"  # grows every time you run the app
@@ -95,6 +149,8 @@ def load_worldbank():
 def is_relevant(text):
     """Keep headlines about Kuwaiti/Gulf finance; drop unrelated stories the search let through."""
     t = (text or "").lower()
+    if any(w in t for w in NEWS_EXCLUDE_WORDS):
+        return False
     if any(w in t for w in NEWS_BANK_WORDS):
         return True
     return any(w in t for w in NEWS_PLACE_WORDS) and any(w in t for w in NEWS_FINANCE_WORDS)
@@ -200,7 +256,10 @@ def build_news_table(rows, method):
     df = pd.concat([old, new], ignore_index=True)
     if df.empty:
         return df
-    df = df.drop_duplicates(subset="article_id", keep="first").drop_duplicates(subset="title", keep="first")
+    df = df.drop_duplicates(subset="article_id", keep="first")
+    # the same story often appears with a prefix like "Mideast Stocks: ..." or from several outlets
+    key = df["title"].str.lower().str.replace(r"^[^:]{0,30}:\s*", "", regex=True).str.replace(r"[^a-z0-9 ]", "", regex=True).str.strip()
+    df = df[~key.duplicated(keep="first")]
     df["published"] = pd.to_datetime(df["published"], errors="coerce")
     need = df["label"].isna() | (df["method"] != method)
     if need.any():
@@ -239,8 +298,15 @@ def oil_correlation(bank_series, oil):
 # =====================================================================
 # PART D - THE PAGE
 # =====================================================================
-st.title("Kuwaiti Banking Sector Dashboard")
-st.caption("551 Managerial Economics | Sources: Yahoo Finance, World Bank, NewsData.io | For educational use")
+st.markdown(
+    """
+    <div class="hero">
+      <h1>🏦 Kuwaiti Banking Sector Dashboard</h1>
+      <p>551 Managerial Economics | Sources: Yahoo Finance, World Bank, NewsData.io | For educational use</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 # ---- Sidebar controls ----
 st.sidebar.header("Controls")
@@ -291,7 +357,7 @@ if oil is not None and not oil.empty:
         go.Scatter(x=oil.index, y=oil / oil.iloc[0] * 100, name="Brent oil", mode="lines", line=dict(color="black", dash="dash"))
     )
 fig.update_layout(yaxis_title="Index (start of period = 100)", hovermode="x unified", legend=dict(orientation="h", y=-0.2), height=450)
-st.plotly_chart(fig)
+st.plotly_chart(fig, theme=None)
 
 first_bank = selected[0]
 bank_move = pct_change(prices[first_bank])
@@ -323,7 +389,7 @@ for i, (label, series) in enumerate(macro.items()):
             continue
         chart = go.Figure(go.Scatter(x=series.index, y=series.values, mode="lines+markers"))
         chart.update_layout(title=label, height=260, margin=dict(t=50, b=20))
-        st.plotly_chart(chart)
+        st.plotly_chart(chart, theme=None)
         latest_lines.append(f"{label}: {series.iloc[-1]:.2f} ({series.index[-1]})")
 if macro_problems:
     st.caption("Some indicators failed to download: " + "; ".join(macro_problems))
@@ -371,11 +437,11 @@ else:
     chart.update_yaxes(title_text="Sentiment (-1 to +1)", range=[-1, 1], secondary_y=False)
     chart.update_yaxes(title_text="Share price (KWF)", secondary_y=True)
     chart.update_layout(height=420, hovermode="x unified", legend=dict(orientation="h", y=-0.2))
-    st.plotly_chart(chart)
+    st.plotly_chart(chart, theme=None)
 
     volume = go.Figure(go.Bar(x=daily.index, y=daily["articles"], name="Articles"))
     volume.update_layout(title="News volume (articles per day)", height=250, margin=dict(t=50, b=20))
-    st.plotly_chart(volume)
+    st.plotly_chart(volume, theme=None)
 
     mean_score = news["score"].mean()
     mood = "mostly positive" if mean_score > 0.1 else "mostly negative" if mean_score < -0.1 else "mixed or neutral"
@@ -427,7 +493,7 @@ else:
     for bank in selected:
         vol_chart.add_trace(go.Scatter(x=volatility.index, y=volatility[bank], name=bank, mode="lines"))
     vol_chart.update_layout(yaxis_title="Annualised volatility (%)", hovermode="x unified", legend=dict(orientation="h", y=-0.2), height=380)
-    st.plotly_chart(vol_chart)
+    st.plotly_chart(vol_chart, theme=None)
     note(
         "Volatility is the market's stress meter: it is the size of recent daily price swings, scaled to a yearly figure. "
         "Rising volatility means more uncertainty about the bank. Compare banks to see which the market treats as riskier."
