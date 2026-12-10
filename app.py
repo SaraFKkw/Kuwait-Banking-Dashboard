@@ -84,6 +84,8 @@ st.markdown(
     [data-testid="stAlert"] > div, [data-testid="stAlertContainer"], [data-testid="stAlert"] div[role="alert"] {background: #E4F0F8 !important;}
     [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"], [data-testid="stSidebar"] input {background: #FFFFFF !important; color: #1B2A38 !important;}
     [data-baseweb="select"] *, [data-baseweb="input"] * {color: #1B2A38 !important;}
+    [data-baseweb="select"] div, [data-baseweb="input"] div, [data-baseweb="base-input"] div {background-color: #FFFFFF !important;}
+    [data-baseweb="select"] [data-baseweb="tag"], [data-baseweb="select"] [data-baseweb="tag"] div {background-color: #0B5D8A !important;}
     [data-baseweb="tag"] {background: #0B5D8A !important;}
     [data-baseweb="tag"] * {color: #FFFFFF !important;}
     .stButton > button {background: #FFFFFF; color: #0B5D8A !important; border: 1px solid #0B5D8A;}
